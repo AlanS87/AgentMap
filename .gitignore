@@ -1,0 +1,20 @@
+# Run outputs / local artifacts (both benchmark/ and agentmap/)
+results/
+benchmark_results/
+*.log
+logs/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# OS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

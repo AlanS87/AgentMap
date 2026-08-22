@@ -1,0 +1,81 @@
+# Traditional equivalence-only OM matching over two full ontologies —
+# every concept in the source ontology is matched (no pre-selected
+# SrcEntity test list), and AgentSD (subsumption) never runs.
+#
+# Compare against configs/pipeline.example.yaml, which runs the paper's
+# hybrid equivalence+subsumption HOM benchmark instead.
+
+project:
+  task_name: "traditional_eqv_task"
+  output_root: "results/traditional_eqv_task"
+  # Optional: only needed to score the output. Every row's relation
+  # must be "equivalence" — this is the traditional OM reference
+  # alignment format (SrcEntity, TgtEntity, relation="equivalence"),
+  # not the paper's eq+sub HOM benchmark table. Omit this entirely for
+  # pure inference with no evaluation.
+  reference_table_path: "data/my_task/reference_alignment.csv"
+  src_iri_column: "SrcEntity"
+  tgt_iri_column: "TgtEntity"
+  relation_column: "relation"
+  # The key switch: retrieve candidates for every concept in the source
+  # ontology, not just reference_table_path's SrcEntity column.
+  exhaustive_src: true
+
+stage1_candidates:
+  src_ontology_name: "src"
+  tgt_ontology_name: "tgt"
+  src_owl_path: "data/my_task/src_ontology.owl"
+  tgt_owl_path: "data/my_task/tgt_ontology.owl"
+  jvm_memory: "8g"
+  rebuild_cards: false
+
+  src_embedding_fields: ["label", "synonyms"]
+  tgt_embedding_fields: ["label", "synonyms"]
+  embedding_model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  embedding_batch_size: 64
+  normalize_embeddings: true
+  embedding_device: "cpu"
+  rebuild_embedding_index: false
+  rebuild_embeddings: false
+
+  rebuild_taxonomy: false
+
+  retrieval_pool_size: 30
+  retrieval_method: "hnsw"
+  retrieval_use_gpu: false
+  retrieval_nlist: 50
+  retrieval_nprobe: 50
+  retrieval_hnsw_M: 32
+  retrieval_hnsw_ef_construction: 200
+  retrieval_hnsw_ef_search: 50
+
+stage2_agent_reasoning:
+  enabled: true
+  top_k_agent: 5
+  text_mode: "label_synonyms"
+
+  es_llm_key: "qwen_32b_vllm"
+  ev_llm_key: "qwen_32b_vllm"
+  agent_max_retries: 1
+
+  # The other switch: AgentSD (subsumption) never runs. AgentES/AgentEV
+  # not resolving a source concept just means "no match found" — it
+  # does not fall through to a subsumption search.
+  enable_subsumption: false
+  # sd_llm_key / sub_max_calls are irrelevant when enable_subsumption
+  # is false and can be left at their defaults.
+
+  max_workers: 16
+  log_every: 20
+  save_every: 50
+
+stage3_lexical_conflict:
+  enabled: true
+  top_k_exact: 20
+  arbitration_llm_key: "qwen_32b_vllm"
+
+evaluation:
+  # Set to false for pure inference (no reference_table_path).
+  enabled: true
+  score_agent_reasoning: true
+  score_final: true

@@ -1,0 +1,55 @@
+# Example benchmark construction config, modeled on the HeLiS-FoodOn
+# task. Copy this, point every path at your own raw data, and run:
+#
+#   python -m benchmark.run_benchmark_construction --config configs/food.yaml
+
+task_name: "food"
+output_root: "benchmark_results/food"
+
+step1_clean_equivalence:
+  # Raw equivalence gold-standard mappings, before 1-to-1 cleaning.
+  raw_equivalence_path: "data/food/GS_equiv_mappings.tsv"
+  src_col: "SrcEntity"
+  tgt_col: "TgtEntity"
+  # one_to_one_output / non_one_to_one_output: leave unset to use the
+  # default `<output_root>/<task_name>_eqv_reference_*.csv` paths.
+
+step2_identify_deletions:
+  # Whatever OAEI-provided file(s) define which source concepts were
+  # originally intended for subsumption evaluation (only their
+  # SrcEntity column is read).
+  subsumption_source_tables:
+    - "data/food/subsumption_test_candidates.tsv"
+    - "data/food/subsumption_train.tsv"
+  # The *raw*, not-yet-1-to-1-cleaned equivalence table — a source
+  # concept can still have an equivalence target worth deleting even if
+  # that particular mapping isn't 1-to-1.
+  full_equivalence_path: "data/food/GS_equiv_mappings.tsv"
+  subsumption_source_col: "SrcEntity"
+  equivalence_src_col: "SrcEntity"
+  equivalence_tgt_col: "TgtEntity"
+
+step3_split_overlap:
+  overlap_pick_strategy: "first"   # or "random"
+  odd_overlap_to: "A"              # which side gets the extra one if the overlap count is odd
+  random_state: 42
+  # sub_candidates_path / eq_candidates_path / sub_output_path /
+  # eq_output_path: leave unset to chain automatically from Steps 1-2.
+
+step4_prune_ontology:
+  input_owl_path: "data/food/foodon-merged.owl"
+  jvm_memory: "8g"
+  # deletion_table_path / output_owl_path / output_reference_table_path:
+  # leave unset to chain automatically from Step 3 and default to
+  # `<output_root>/<task_name>_pruned_ontology.owl`, which is exactly
+  # what AgentMap's stage1_candidates.tgt_owl_path should point at.
+
+step5_combine:
+  n_eqv: null   # null = keep all rows; set an integer to subsample
+  n_sub: null
+  sample_strategy: "first"   # or "random"
+  random_state: 42
+  # eq_table_path / sub_reference_path / output_path: leave unset to
+  # chain automatically. output_path defaults to
+  # `<output_root>/<task_name>_eqv_sub_table_all.csv`, which is exactly
+  # what AgentMap's project.reference_table_path should point at.

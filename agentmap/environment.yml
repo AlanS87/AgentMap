@@ -1,0 +1,25 @@
+# Conda environment for anyone who prefers `conda env create` over
+# manually installing Java + pip requirements separately.
+#
+#   conda env create -f environment.yml
+#   conda activate agentmap
+#   python check_environment.py
+#
+# This pulls in openjdk (needed by DeepOnto for Stage 1) through conda,
+# since it isn't a pip package. Everything else comes from pip inside
+# the conda env, matching requirements.txt exactly.
+#
+# If you're on a cluster with its own Java module system (e.g. `module
+# load tools/openjdk/17.0.2`), you can skip the conda-forge openjdk
+# dependency below and rely on the module instead — either is fine, as
+# long as `java -version` reports 11+ when the env is active.
+
+name: agentmap
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - openjdk=17
+  - pip
+  - pip:
+      - -r requirements.txt

@@ -1,0 +1,101 @@
+# =====================================================================
+# Unified AgentMap pipeline config — one file drives all three stages
+# (candidate generation -> agent reasoning -> lexical + conflict
+# resolution) plus evaluation.
+#
+# Run everything with:
+#   python -m pipeline.run_pipeline --config configs/pipeline.example.yaml
+#
+# All paths below are relative to the repo root and contain no
+# machine-specific or user-specific information — copy this file,
+# point `src_owl_path` / `tgt_owl_path` / `reference_table_path` at
+# your own data, and run.
+# =====================================================================
+
+project:
+  task_name: "food"
+  # Every stage writes its outputs under this directory, and reads
+  # `manifest.json` from here to find every other stage's outputs.
+  output_root: "results/food"
+  # SrcEntity / TgtEntity / relation table (the HOM benchmark test set).
+  # Stage 1 reads only the SrcEntity column (to know which concepts to
+  # retrieve candidates for). TgtEntity / relation are gold labels and
+  # are only ever read by `evaluation/evaluate.py`.
+  reference_table_path: "data/food/food_eqv_sub_table_all.csv"
+  src_iri_column: "SrcEntity"
+  tgt_iri_column: "TgtEntity"
+  relation_column: "relation"
+
+# ---------------------------------------------------------------------
+# Stage 1: concept cards + embeddings + taxonomy + candidate retrieval
+# ---------------------------------------------------------------------
+stage1_candidates:
+  src_ontology_name: "helis"
+  tgt_ontology_name: "foodon-pruned"
+  src_owl_path: "data/food/helis_v1.00.owl"
+  tgt_owl_path: "data/food/pruned_foodon_ontology.owl"
+  jvm_memory: "16g"
+  rebuild_cards: false
+
+  src_embedding_fields: ["label", "synonyms"]
+  tgt_embedding_fields: ["label", "synonyms"]
+  embedding_model_name: "sentence-transformers/all-MiniLM-L6-v2"
+  embedding_batch_size: 64
+  normalize_embeddings: true
+  embedding_device: "cpu"
+  rebuild_embedding_index: false
+  rebuild_embeddings: false
+
+  rebuild_taxonomy: false
+
+  # Large candidate pool (paper's C+). Stage 2 slices the top
+  # `top_k_agent` of this for agent reasoning (paper's C0); Stage 3
+  # slices the top `top_k_exact` of this same pool for lexical
+  # matching. Retrieval therefore only runs once per src concept.
+  retrieval_pool_size: 30
+  retrieval_method: "hnsw"
+  retrieval_use_gpu: false
+  retrieval_nlist: 50
+  retrieval_nprobe: 50
+  retrieval_hnsw_M: 32
+  retrieval_hnsw_ef_construction: 200
+  retrieval_hnsw_ef_search: 50
+
+# ---------------------------------------------------------------------
+# Stage 2: AgentES (equivalence screening) + AgentEV (granularity) +
+#          AgentSD (iterative subsumption search + fallback)
+#
+# NOTE: any `..._llm_key` below with a `vllm` provider (see
+# llms/llm_config.py) requires a vLLM server already running, e.g.:
+#     vllm serve Qwen/Qwen2.5-32B-Instruct --port 8000
+# ---------------------------------------------------------------------
+stage2_agent_reasoning:
+  enabled: true
+  top_k_agent: 5           # C0 size, must be <= stage1_candidates.retrieval_pool_size
+  sub_max_calls: 3         # matches d_max = 2 upward expansions (round 1 + 2 expansions)
+  text_mode: "label_synonyms"   # "label_only" | "label_synonyms"
+
+  es_llm_key: "qwen_32b_vllm"    # AgentES — Equivalence Screening
+  ev_llm_key: "qwen_32b_vllm"    # AgentEV — Equivalence Verification
+  sd_llm_key: "qwen_32b_vllm"    # AgentSD — Subsumption Discovery (iterative + fallback)
+  agent_max_retries: 1
+
+  max_workers: 64
+  log_every: 20
+  save_every: 50
+
+# ---------------------------------------------------------------------
+# Stage 3: exact lexical matching + LLM-based conflict resolution
+# ---------------------------------------------------------------------
+stage3_lexical_conflict:
+  enabled: true
+  top_k_exact: 20          # C+ slice size, must be <= stage1_candidates.retrieval_pool_size
+  arbitration_llm_key: "qwen_32b_vllm"
+
+# ---------------------------------------------------------------------
+# Evaluation (only stage allowed to read TgtEntity / relation gold columns)
+# ---------------------------------------------------------------------
+evaluation:
+  enabled: true
+  score_agent_reasoning: true   # score Stage 2's raw predictions (ablation: "w/o LM&CR")
+  score_final: true             # score Stage 3's final predictions (full AgentMap)

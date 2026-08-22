@@ -1,0 +1,40 @@
+# Python 3.10+ required (see check_environment.py).
+#
+# Grouped by which pipeline stage actually needs each package, so you
+# can tell at a glance what's safe to skip if you're only running part
+# of the pipeline (e.g. no local embeddings -> no sentence-transformers
+# needed if your config only uses "openai/..." embedding models).
+#
+# After installing, run:  python check_environment.py
+
+# ---- Core (every stage) ----
+pandas>=2.0
+numpy>=1.24
+PyYAML>=6.0
+tqdm>=4.65
+
+# ---- Stage 1: concept cards + taxonomy (needs a JVM, Java 11+) ----
+# DeepOnto starts its own JVM via jpype; see environment.yml or your
+# cluster's Java module for how to provide Java 11+.
+deeponto>=0.9
+
+# ---- Stage 1: embeddings + candidate retrieval ----
+# sentence-transformers is only needed if a config uses a
+# "sentence-transformers/..." embedding_model_name. Not needed if you
+# only ever use "openai/..." embedding models.
+sentence-transformers>=2.2
+# faiss-cpu occasionally conflicts with a cluster's system MKL/OpenBLAS
+# via pip; if `import faiss` fails after `pip install faiss-cpu`, try
+# `conda install -c pytorch faiss-cpu` instead.
+faiss-cpu>=1.7
+
+# ---- Stage 2 / Stage 3: LLM agents ----
+# langchain-openai talks to BOTH real OpenAI models and any
+# OpenAI-compatible endpoint (e.g. a local vLLM server) through the
+# same ChatOpenAI client — see llms/llm_factory.py.
+langchain-core>=0.2
+langchain-openai>=0.1
+
+# ---- Optional: only needed if any config uses an "openai/..." or
+# "openai_*" llm_key/embedding_model_name ----
+openai>=1.0

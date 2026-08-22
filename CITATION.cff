@@ -1,0 +1,37 @@
+# Author, venue, and repository info are all filled in below. If this
+# gets a DOI later (e.g. published on Zenodo), add a `doi:` field under
+# preferred-citation too. See https://citation-file-format.github.io
+# for the full schema.
+
+cff-version: 1.2.0
+message: "If you use this software or the AgentMap framework, please cite the paper below."
+title: "AgentMap: Joint Equivalence and Subsumption Discovery for Ontology Matching"
+authors:
+  - family-names: "Song"
+    given-names: "Yiping"
+  - family-names: "Chen"
+    given-names: "Jiaoyan"
+  - family-names: "Schmidt"
+    given-names: "Renate"
+  - family-names: "Yang"
+    given-names: "Hui"
+  - family-names: "Zhang"
+    given-names: "Wen"
+repository-code: "https://github.com/AlanS87/AgentMap"
+license: MIT
+preferred-citation:
+  type: article
+  title: "AgentMap: Joint Equivalence and Subsumption Discovery for Ontology Matching"
+  authors:
+    - family-names: "Song"
+      given-names: "Yiping"
+    - family-names: "Chen"
+      given-names: "Jiaoyan"
+    - family-names: "Schmidt"
+      given-names: "Renate"
+    - family-names: "Yang"
+      given-names: "Hui"
+    - family-names: "Zhang"
+      given-names: "Wen"
+  journal: "arXiv preprint arXiv:2607.27130"
+  year: 2026

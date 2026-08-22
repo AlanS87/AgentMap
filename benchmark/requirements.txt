@@ -1,0 +1,12 @@
+# Python 3.10+ required.
+#
+# This is intentionally a much shorter list than agentmap/requirements.txt —
+# benchmark construction is pure data wrangling + one ontology-pruning
+# step, no embeddings/retrieval/LLM calls.
+
+pandas>=2.0
+PyYAML>=6.0
+
+# Ontology loading + pruning (Step 4 only). Requires a JVM (Java 11+)
+# on PATH — see the top-level README's Setup section.
+deeponto>=0.9
