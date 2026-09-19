@@ -55,6 +55,28 @@ def append_jsonl(record: Dict[str, Any], path: Path) -> None:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def load_jsonl(path: Path) -> List[Dict[str, Any]]:
+    """
+    Read back a JSONL file written by append_jsonl, tolerating a
+    truncated/partially-written last line (e.g. the process was killed
+    by SLURM walltime mid-write) by skipping any line that doesn't
+    parse instead of raising.
+    """
+    if not path.exists():
+        return []
+    records: List[Dict[str, Any]] = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                records.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return records
+
+
 def save_tsv(df: pd.DataFrame, path: str) -> None:
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -505,7 +527,8 @@ def run_stage2(config: PipelineConfig) -> Dict[str, Any]:
         f"Start Stage 2 | top_k_agent={cfg.top_k_agent} | sub_max_calls={cfg.sub_max_calls} | "
         f"text_mode={cfg.text_mode} | max_workers={cfg.max_workers} | "
         f"es_llm_key={cfg.es_llm_key} | ev_llm_key={cfg.ev_llm_key} | "
-        f"sd_llm_key={cfg.sd_llm_key} | enable_subsumption={cfg.enable_subsumption}"
+        f"sd_llm_key={cfg.sd_llm_key} | enable_subsumption={cfg.enable_subsumption} | "
+        f"resume={cfg.resume}"
     )
 
     candidates_df = pd.read_csv(s1["candidates_table"], sep="\t")
@@ -518,14 +541,33 @@ def run_stage2(config: PipelineConfig) -> Dict[str, Any]:
     tgt_index_map = load_index_json(s1["tgt_embedding_index_file"])
 
     candidate_iris_by_src = index_candidate_iris_by_src(candidates_df, top_k=cfg.top_k_agent)
-    src_iris = list(candidate_iris_by_src.keys())
-    logger.info(f"Loaded {len(src_iris)} src concepts from Stage 1 candidate table.")
+    all_src_iris = list(candidate_iris_by_src.keys())
+    logger.info(f"Loaded {len(all_src_iris)} src concepts from Stage 1 candidate table.")
 
     results_jsonl_path = output_dir / "predictions.jsonl"
     skipped_jsonl_path = output_dir / "skipped.jsonl"
-    for p in (results_jsonl_path, skipped_jsonl_path):
-        if p.exists():
-            p.unlink()
+
+    # Resume support: a src concept already present in predictions.jsonl
+    # from a previous (possibly walltime-killed) run of this same task is
+    # skipped rather than recomputed. skipped.jsonl entries are NOT
+    # treated as done — "empty candidate list" would just be skipped
+    # again cheaply, and an exception may have been transient (e.g. a
+    # momentary LLM server hiccup), so those src concepts are retried.
+    already_done_src_iris: Set[str] = set()
+    if cfg.resume:
+        prior_predictions = load_jsonl(results_jsonl_path)
+        already_done_src_iris = {r["src_iri"] for r in prior_predictions if r.get("src_iri")}
+        logger.info(
+            f"resume=true: found {len(already_done_src_iris)} already-completed src concepts "
+            f"in existing {results_jsonl_path.name}; they will be skipped this run."
+        )
+    else:
+        for p in (results_jsonl_path, skipped_jsonl_path):
+            if p.exists():
+                p.unlink()
+
+    src_iris = [s for s in all_src_iris if s not in already_done_src_iris]
+    logger.info(f"{len(src_iris)}/{len(all_src_iris)} src concepts remain to process this run.")
 
     def process_one(src_iri: str) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
         initial_candidate_iris = candidate_iris_by_src.get(src_iri, [])
@@ -567,15 +609,26 @@ def run_stage2(config: PipelineConfig) -> Dict[str, Any]:
                 elapsed = time.time() - start_time
                 logger.info(f"Progress | {completed}/{len(src_iris)} | avg_sec={elapsed/completed:.2f}")
             if completed % cfg.save_every == 0:
-                save_tsv(pd.DataFrame(predictions), str(output_dir / "predictions.partial.tsv"))
+                # Re-read from disk (not just this run's in-memory `predictions`)
+                # so the partial snapshot is correct under resume too.
+                save_tsv(pd.DataFrame(load_jsonl(results_jsonl_path)), str(output_dir / "predictions.partial.tsv"))
 
-    predictions_df = pd.DataFrame(predictions)
+    # Final predictions_df/skipped are read back from the jsonl files rather
+    # than built from the in-memory `predictions`/`skipped` lists, since
+    # under resume those lists only hold *this run's* newly computed rows —
+    # the jsonl files hold the full history (prior runs' appended rows plus
+    # this run's), which is what predictions.tsv/skipped.json should reflect.
+    all_predictions = load_jsonl(results_jsonl_path)
+    all_skipped = load_jsonl(skipped_jsonl_path)
+
+    predictions_df = pd.DataFrame(all_predictions)
     predictions_tsv_path = output_dir / "predictions.tsv"
     save_tsv(predictions_df, str(predictions_tsv_path))
-    save_json(skipped, str(output_dir / "skipped.json"))
+    save_json(all_skipped, str(output_dir / "skipped.json"))
 
     logger.info(
-        f"Finished Stage 2 | predicted={len(predictions)} | skipped={len(skipped)} | "
+        f"Finished Stage 2 | this_run_predicted={len(predictions)} | this_run_skipped={len(skipped)} | "
+        f"total_predicted={len(all_predictions)} | total_skipped={len(all_skipped)} | "
         f"elapsed_sec={time.time() - start_time:.2f}"
     )
 
@@ -587,6 +640,7 @@ def run_stage2(config: PipelineConfig) -> Dict[str, Any]:
         "ev_llm_key": cfg.ev_llm_key,
         "sd_llm_key": cfg.sd_llm_key,
         "enable_subsumption": cfg.enable_subsumption,
+        "resume": cfg.resume,
         "predictions_jsonl": str(results_jsonl_path),
         "predictions_tsv": str(predictions_tsv_path),
         "skipped_json": str(output_dir / "skipped.json"),

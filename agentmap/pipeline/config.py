@@ -132,6 +132,17 @@ class Stage2Config:
     # equivalence-only OM tasks (typically paired with
     # `project.exhaustive_src: true`).
     enable_subsumption: bool = True
+    # When True, a Stage 2 run first reads any existing
+    # `predictions.jsonl` in this task's output dir and skips src
+    # concepts already present in it, appending newly computed
+    # predictions instead of wiping and starting over. Meant for
+    # exhaustive_src-scale runs (tens of thousands of source concepts,
+    # many hours of LLM calls) that may not finish within one SLURM
+    # walltime allocation: resubmitting the same job with `resume: true`
+    # continues from wherever the previous run left off instead of
+    # redoing every already-completed concept. Defaults to False so
+    # existing behaviour (always start clean) is unchanged.
+    resume: bool = False
 
 
 @dataclass
