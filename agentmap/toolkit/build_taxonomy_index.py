@@ -8,6 +8,13 @@ from typing import Any, Dict, List, Set, TYPE_CHECKING
 
 from deeponto import init_jvm
 
+from toolkit.build_concept_cards import (
+    get_entity_iri,
+    get_named_children,
+    get_named_parents,
+    get_owl_class_by_iri,
+)
+
 if TYPE_CHECKING:
     # Only imported for type checkers / IDEs. At runtime these names are
     # bound lazily by `ensure_jvm()` below — see the note there for why.
@@ -129,6 +136,26 @@ class TaxonomyIndexBuilder:
             "siblings": [...]
         }
     }
+
+    Parent/child relations are read directly from each class's *asserted*
+    subclass axioms (`onto.get_asserted_parents`/`get_asserted_children`,
+    the same helpers `toolkit/build_concept_cards.py` uses) rather than
+    from DeepOnto's `deeponto.onto.taxonomy.OntologyTaxonomy`, which was
+    used here originally. That class enriches the hierarchy via an OWL
+    reasoner and then looks up an `rdfs:label` for every resulting node
+    via `onto.get_owl_object(iri)` — which raises an uncaught `KeyError`
+    for any IRI the reasoner returns that isn't a "real" declared entity
+    in this ontology's own signature. This is not a hypothetical edge
+    case: OBO ontologies routinely reference terms from other ontologies
+    they don't bundle (e.g. DOID referencing a CHEBI IRI in a subclass
+    axiom without including CHEBI itself), and DeepOnto 0.9.3 does not
+    guard against it — the whole process crashes with no Python
+    traceback pointing at the actual cause beyond a bare KeyError deep in
+    its own internals. AgentMap never reads the label DeepOnto's
+    OntologyTaxonomy computes in the first place (labels come from the
+    concept cards, not from here), so building the hierarchy this way
+    both sidesteps the crash entirely and drops a computation this code
+    never used.
     """
 
     def __init__(self, config: TaxonomyBuildConfig):
@@ -138,10 +165,6 @@ class TaxonomyIndexBuilder:
         ensure_jvm(self.config.jvm_memory)
         print(f"Loading ontology from: {self.config.owl_path}")
         return Ontology(self.config.owl_path)
-
-    def load_taxonomy(self, onto: Ontology) -> OntologyTaxonomy:
-        print("Building ontology taxonomy...")
-        return OntologyTaxonomy(onto)
 
     def get_all_class_iris(self, onto: Ontology) -> List[str]:
         """
@@ -167,47 +190,11 @@ class TaxonomyIndexBuilder:
 
         return sorted(class_iris)
 
-    def _safe_get_parents(
-        self,
-        taxonomy: OntologyTaxonomy,
-        concept_iri: str,
-    ) -> List[str]:
-        """
-        Isolated adapter layer for DeepOnto taxonomy parent query.
-        Adjust here if your installed DeepOnto version uses different API names.
-        """
-        if hasattr(taxonomy, "get_parents"):
-            parents = taxonomy.get_parents(concept_iri)
-            return clean_iri_list(list(parents))
+    def _get_parents(self, onto: Ontology, owl_class: Any) -> List[str]:
+        return clean_iri_list([get_entity_iri(p) for p in get_named_parents(onto, owl_class)])
 
-        if hasattr(taxonomy, "parents"):
-            parents = taxonomy.parents(concept_iri)
-            return clean_iri_list(list(parents))
-
-        raise AttributeError(
-            "OntologyTaxonomy does not expose a recognized parent query method."
-        )
-
-    def _safe_get_children(
-        self,
-        taxonomy: OntologyTaxonomy,
-        concept_iri: str,
-    ) -> List[str]:
-        """
-        Isolated adapter layer for DeepOnto taxonomy child query.
-        Adjust here if your installed DeepOnto version uses different API names.
-        """
-        if hasattr(taxonomy, "get_children"):
-            children = taxonomy.get_children(concept_iri)
-            return clean_iri_list(list(children))
-
-        if hasattr(taxonomy, "children"):
-            children = taxonomy.children(concept_iri)
-            return clean_iri_list(list(children))
-
-        raise AttributeError(
-            "OntologyTaxonomy does not expose a recognized child query method."
-        )
+    def _get_children(self, onto: Ontology, owl_class: Any) -> List[str]:
+        return clean_iri_list([get_entity_iri(c) for c in get_named_children(onto, owl_class)])
 
     def _build_siblings(
         self,
@@ -227,22 +214,27 @@ class TaxonomyIndexBuilder:
     def build_taxonomy_index(
         self,
         onto: Ontology,
-        taxonomy: OntologyTaxonomy,
     ) -> Dict[str, Dict[str, List[str]]]:
         print("Extracting all class IRIs...")
         all_class_iris = self.get_all_class_iris(onto)
         print(f"Found {len(all_class_iris)} class IRIs.")
 
-        print("Collecting parent and child relations...")
+        print("Collecting parent and child relations (asserted axioms)...")
         taxonomy_index: Dict[str, Dict[str, List[str]]] = {}
         parent_to_children: Dict[str, List[str]] = {}
+        num_missing_owl_class = 0
 
         for i, concept_iri in enumerate(all_class_iris, start=1):
             if i % 500 == 0:
                 print(f"Processed {i}/{len(all_class_iris)} concepts...")
 
-            parents = self._safe_get_parents(taxonomy, concept_iri)
-            children = self._safe_get_children(taxonomy, concept_iri)
+            owl_class = get_owl_class_by_iri(onto, concept_iri)
+            if owl_class is None:
+                num_missing_owl_class += 1
+                parents, children = [], []
+            else:
+                parents = self._get_parents(onto, owl_class)
+                children = self._get_children(onto, owl_class)
 
             taxonomy_index[concept_iri] = {
                 "parents": parents,
@@ -254,6 +246,8 @@ class TaxonomyIndexBuilder:
                 if parent_iri not in parent_to_children:
                     parent_to_children[parent_iri] = []
                 parent_to_children[parent_iri].append(concept_iri)
+
+        print(f"Missing OWL class count: {num_missing_owl_class}")
 
         print("Building sibling relations...")
         for concept_iri, record in taxonomy_index.items():
@@ -287,11 +281,8 @@ class TaxonomyIndexBuilder:
         print("Step 1: Loading ontology...")
         onto = self.load_ontology()
 
-        print("Step 2: Building taxonomy object...")
-        taxonomy = self.load_taxonomy(onto)
-
-        print("Step 3: Building taxonomy index...")
-        taxonomy_index = self.build_taxonomy_index(onto, taxonomy)
+        print("Step 2: Building taxonomy index from asserted parent/child axioms...")
+        taxonomy_index = self.build_taxonomy_index(onto)
 
         paths = self.build_output_paths()
 
